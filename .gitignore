@@ -1,0 +1,12 @@
+# Session headers and cookies
+headers.json
+
+# Markdown sync outputs
+*_quora_answers.md
+*_quora_answer_bodies.md
+*_quora_questions.md
+
+# Python
+.venv/
+__pycache__/
+*.pyc
