@@ -12,6 +12,8 @@ import json
 import urllib.request
 import urllib.error
 import argparse
+import warnings
+warnings.filterwarnings("ignore", category=DeprecationWarning)
 from pydantic import BaseModel, Field
 from typing import List
 
@@ -30,7 +32,6 @@ VECTOR_DIM = 768  # nomic-embed-text generates 768-dimensional vectors
 
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 DB_URI = os.path.join(SCRIPT_DIR, ".lancedb")
-TABLE_NAME = "quora_answers"
 
 # --- Schema Definition ---
 class AnswerModel(LanceModel):
@@ -126,8 +127,27 @@ def parse_markdown(filepath: str):
     print(f"[+] Successfully parsed {len(parsed_items)} answers.")
     return parsed_items
 
+def get_available_tables(db) -> List[str]:
+    """Retrieve available table names in the database robustly."""
+    tables = []
+    if hasattr(db, "table_names"):
+        try:
+            tables = db.table_names()
+        except Exception:
+            pass
+    if not tables:
+        try:
+            res = db.list_tables()
+            if hasattr(res, "tables"):
+                tables = res.tables
+            elif isinstance(res, list):
+                tables = res
+        except Exception:
+            pass
+    return [t for t in tables if isinstance(t, str)]
+
 # --- CLI Actions ---
-def index_file(filepath: str):
+def index_file(filepath: str, table_name: str = None):
     """
     Parse markdown file, generate embeddings via Ollama, and write to LanceDB.
     """
@@ -135,6 +155,13 @@ def index_file(filepath: str):
         print(f"[!] Error: Ollama is not running on {OLLAMA_HOST}.", file=sys.stderr)
         print(f"    Please run 'ollama pull {EMBED_MODEL}' and ensure the service is running.", file=sys.stderr)
         sys.exit(1)
+
+    # Infer table name from filename if not specified
+    if not table_name:
+        base = os.path.basename(filepath)
+        # Strip suffix to get name prefix
+        prefix = base.replace("_quora_answer_bodies.md", "").replace("_quora_answers.md", "")
+        table_name = prefix.lower().replace("-", "_")
 
     parsed_data = parse_markdown(filepath)
     if not parsed_data:
@@ -144,7 +171,7 @@ def index_file(filepath: str):
     # Connect to local database
     db = lancedb.connect(DB_URI)
     
-    print("[+] Generating embeddings and indexing...")
+    print(f"[+] Generating embeddings for table '{table_name}'...")
     batch_size = 16
     records = []
     total = len(parsed_data)
@@ -169,11 +196,11 @@ def index_file(filepath: str):
     print("\n[+] Embedding generation complete.")
 
     # Create/overwrite the LanceDB table
-    print(f"[+] Saving to LanceDB table '{TABLE_NAME}'...")
-    db.create_table(TABLE_NAME, schema=AnswerModel, data=records, mode="overwrite")
-    print(f"[+] Indexing finished! Local database saved to {DB_URI}")
+    print(f"[+] Saving to LanceDB table '{table_name}'...")
+    db.create_table(table_name, schema=AnswerModel, data=records, mode="overwrite")
+    print(f"[+] Indexing finished! Local database saved to {DB_URI} (table: '{table_name}')")
 
-def query_database(query_text: str, limit: int):
+def query_database(query_text: str, table_name: str, limit: int):
     """
     Perform semantic vector search on indexed answers using the query string.
     """
@@ -182,36 +209,34 @@ def query_database(query_text: str, limit: int):
         sys.exit(1)
 
     db = lancedb.connect(DB_URI)
-    
-    # Robustly retrieve table names across different LanceDB versions
-    tables = []
-    if hasattr(db, "table_names"):
-        try:
-            tables = db.table_names()
-        except Exception:
-            pass
-    if not tables:
-        try:
-            res = db.list_tables()
-            if hasattr(res, "tables"):
-                tables = res.tables
-            elif isinstance(res, list):
-                tables = res
-        except Exception:
-            pass
+    available_tables = get_available_tables(db)
 
-    if TABLE_NAME not in tables:
-        print(f"[!] Error: Table '{TABLE_NAME}' does not exist. Please run 'index' first.", file=sys.stderr)
+    # Resolve table name
+    if not table_name:
+        if len(available_tables) == 1:
+            table_name = available_tables[0]
+            print(f"[+] Defaulting to the only available table: '{table_name}'")
+        elif len(available_tables) == 0:
+            print("[!] Error: No tables found in the database. Please run 'index' first.", file=sys.stderr)
+            sys.exit(1)
+        else:
+            print("[!] Error: Multiple tables found in the database. Please specify --table.", file=sys.stderr)
+            print(f"    Available tables: {available_tables}", file=sys.stderr)
+            sys.exit(1)
+
+    if table_name not in available_tables:
+        print(f"[!] Error: Table '{table_name}' does not exist in the database.", file=sys.stderr)
+        print(f"    Available tables: {available_tables}", file=sys.stderr)
         sys.exit(1)
 
     # Embed the search query
     query_vector = get_embeddings_batch([query_text])[0]
 
     # Open table and run similarity query
-    table = db.open_table(TABLE_NAME)
+    table = db.open_table(table_name)
     results = table.search(query_vector).metric("cosine").limit(limit).to_list()
 
-    print(f"\n[+] Top {len(results)} matches for: '{query_text}':\n")
+    print(f"\n[+] Top {len(results)} matches in table '{table_name}' for: '{query_text}':\n")
     for i, res in enumerate(results, 1):
         # Cosine distance to similarity percentage
         similarity = (1.0 - res.get("_distance", 1.0)) * 100
@@ -230,24 +255,26 @@ def query_database(query_text: str, limit: int):
 
 # --- Main Entry ---
 def main():
-    parser = argparse.ArgumentParser(description="Local CLI RAG Search Tool using Ollama and LanceDB.")
+    parser = argparse.ArgumentParser(description="Generalized Local CLI RAG Search Tool using Ollama and LanceDB.")
     subparsers = parser.add_subparsers(dest="command", help="Sub-commands")
 
     # 'index' command
     index_parser = subparsers.add_parser("index", help="Parse and index markdown answer bodies")
     index_parser.add_argument("--file", type=str, required=True, help="Path to your answer bodies markdown file")
+    index_parser.add_argument("--table", type=str, help="Specific table name to write to (defaults to filename prefix)")
 
     # 'query' command
     query_parser = subparsers.add_parser("query", help="Query the semantic search index")
     query_parser.add_argument("text", type=str, help="Search query string")
+    query_parser.add_argument("--table", type=str, help="Specific table name to query (required if multiple tables exist)")
     query_parser.add_argument("--limit", type=int, default=3, help="Max matches to return")
 
     args = parser.parse_args()
 
     if args.command == "index":
-        index_file(args.file)
+        index_file(args.file, args.table)
     elif args.command == "query":
-        query_database(args.text, args.limit)
+        query_database(args.text, args.table, args.limit)
     else:
         parser.print_help()
 

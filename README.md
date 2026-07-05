@@ -79,7 +79,7 @@ uv run crawl_quora.py --answers --slug Nick-Nicholas-5 --name nick
 
 ## Local Semantic RAG Search (`rag_search.py`)
 
-If you have downloaded a large answers body file (e.g. `miguel_paraz_quora_answer_bodies.md`) and it is too large or expensive to load into an LLM context, you can create a local vector search index using **Ollama** and **LanceDB**.
+Create local vector search indexes using **Ollama** and **LanceDB** to search across different profiles semantically without blowing out your LLM context window.
 
 ### 1. Prerequisite: Pull Ollama Embedding Model
 Ensure you have the `nomic-embed-text` model installed and Ollama running:
@@ -87,17 +87,38 @@ Ensure you have the `nomic-embed-text` model installed and Ollama running:
 ollama pull nomic-embed-text
 ```
 
-### 2. Index your answers
-Generate embeddings and build the vector database:
+### 2. Index your answers into specific tables
+You can index multiple users into separate database tables.
 ```bash
-uv run rag_search.py index --file <your_profile>_quora_answer_bodies.md
+# Index Miguel Paraz (automatically creates a table named 'miguel_paraz'):
+uv run rag_search.py index --file miguel_paraz_quora_answer_bodies.md
+
+# Index Alan Kay (forces table name to 'alan_kay'):
+uv run rag_search.py index --file alan_kay_quora_answer_bodies.md --table alan_kay
 ```
-*(This parses the markdown, extracts each answer block, calls Ollama's embeddings API, and writes them into a serverless database folder at `./.lancedb`)*.
 
 ### 3. Query the index semantically
-Perform a natural language semantic search over your database:
 ```bash
-uv run rag_search.py query "Explain how you solved the Quora GraphQL pagination" --limit 3
+# If only one table exists, it queries it automatically:
+uv run rag_search.py query "What is your stance on artificial intelligence?" --limit 2
+
+# Specifying a table:
+uv run rag_search.py query "Australian rules football" --table miguel_paraz --limit 3
 ```
-This will print out the top matching answers with their similarity scores, direct URLs, and text excerpts!
+
+---
+
+## Cross-User Matchmaking (`match_questions.py`)
+
+A standalone CLI tool to cross-reference a list of questions (e.g. Nick Nicholas's) against any indexed writer's answer table in your database to discover questions they are qualified to answer.
+
+```bash
+# Match Nick's questions against Miguel's answers (threshold >= 55% similarity):
+uv run match_questions.py --questions nick_nicholas_quora_questions.md --table miguel_paraz --threshold 55
+
+# Write matching report directly to a markdown file:
+uv run match_questions.py --questions nick_nicholas_quora_questions.md --table miguel_paraz --threshold 55 --output nick_matches.md
+```
+*(This parses the questions list, embeds them via Ollama in fast GPU-powered batches, queries the vector database, filters out weak matches, and writes a clean, formatted `.md` report complete with URLs and answer excerpts!)*
+
 
