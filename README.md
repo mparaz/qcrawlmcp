@@ -81,11 +81,29 @@ uv run crawl_quora.py --answers --slug Nick-Nicholas-5 --name nick
 
 Create local vector search indexes using **Ollama** and **LanceDB** to search across different profiles semantically without blowing out your LLM context window.
 
-### 1. Prerequisite: Pull Ollama Embedding Model
-Ensure you have the `nomic-embed-text` model installed and Ollama running:
+### 1. Prerequisites & Embedding Engine
+
+By default, the tools rely on a local **Ollama** instance to generate embeddings.
+
+#### Option A: GPU-Accelerated Ollama (Default)
+Ensure Ollama is running locally (`http://localhost:11434`) and pull the fast `nomic-embed-text` model:
 ```bash
 ollama pull nomic-embed-text
 ```
+
+#### Option B: Pure Python CPU-based Embeddings (Alternative)
+If you wish to run without the Ollama service, you can modify the `get_embeddings_batch` function in `rag_search.py` and `match_questions.py` to use a CPU-native library:
+* **Hugging Face / Sentence-Transformers**:
+  Add `sentence-transformers` to your PEP 723 `dependencies` block, and load a model like `all-MiniLM-L6-v2` (dimensions = 384) directly:
+  ```python
+  from sentence_transformers import SentenceTransformer
+  model = SentenceTransformer("all-MiniLM-L6-v2")
+  # To generate:
+  embeddings = model.encode(texts).tolist()
+  ```
+  *(Remember to change the `VECTOR_DIM` constant in the scripts to match your model's dimensions, e.g., `384` for `all-MiniLM-L6-v2`)*.
+
+---
 
 ### 2. Index your answers into specific tables
 You can index multiple users into separate database tables.
