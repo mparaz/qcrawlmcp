@@ -182,7 +182,25 @@ def query_database(query_text: str, limit: int):
         sys.exit(1)
 
     db = lancedb.connect(DB_URI)
-    if TABLE_NAME not in db.list_tables():
+    
+    # Robustly retrieve table names across different LanceDB versions
+    tables = []
+    if hasattr(db, "table_names"):
+        try:
+            tables = db.table_names()
+        except Exception:
+            pass
+    if not tables:
+        try:
+            res = db.list_tables()
+            if hasattr(res, "tables"):
+                tables = res.tables
+            elif isinstance(res, list):
+                tables = res
+        except Exception:
+            pass
+
+    if TABLE_NAME not in tables:
         print(f"[!] Error: Table '{TABLE_NAME}' does not exist. Please run 'index' first.", file=sys.stderr)
         sys.exit(1)
 
