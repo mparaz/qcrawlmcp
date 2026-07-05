@@ -1,5 +1,6 @@
 # Session headers and cookies
 headers.json
+.lancedb/
 
 # Markdown sync outputs
 *_quora_answers.md

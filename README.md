@@ -74,3 +74,30 @@ Example:
 ```bash
 uv run crawl_quora.py --answers --slug Nick-Nicholas-5 --name nick
 ```
+
+---
+
+## Local Semantic RAG Search (`rag_search.py`)
+
+If you have downloaded a large answers body file (e.g. `miguel_paraz_quora_answer_bodies.md`) and it is too large or expensive to load into an LLM context, you can create a local vector search index using **Ollama** and **LanceDB**.
+
+### 1. Prerequisite: Pull Ollama Embedding Model
+Ensure you have the `nomic-embed-text` model installed and Ollama running:
+```bash
+ollama pull nomic-embed-text
+```
+
+### 2. Index your answers
+Generate embeddings and build the vector database:
+```bash
+uv run rag_search.py index --file <your_profile>_quora_answer_bodies.md
+```
+*(This parses the markdown, extracts each answer block, calls Ollama's embeddings API, and writes them into a serverless database folder at `./.lancedb`)*.
+
+### 3. Query the index semantically
+Perform a natural language semantic search over your database:
+```bash
+uv run rag_search.py query "Explain how you solved the Quora GraphQL pagination" --limit 3
+```
+This will print out the top matching answers with their similarity scores, direct URLs, and text excerpts!
+
